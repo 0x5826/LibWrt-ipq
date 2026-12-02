@@ -104,6 +104,8 @@ platform_do_upgrade() {
 	link,nn6000-v1|\
 	link,nn6000-v2|\
 	link,nn6000-v2-nowifi|\
+	philips,ly1800|\
+	sy,y6010|\
 	redmi,ax5-jdcloud)
 		CI_KERNPART="0:HLOS"
 		CI_ROOTPART="rootfs"
@@ -122,6 +124,8 @@ platform_copy_config() {
 	jdcloud,re-cs-07|\
 	link,nn6000-v1|\
 	link,nn6000-v2|\
+	philips,ly1800|\
+	sy,y6010|\
 	redmi,ax5-jdcloud)
 		emmc_copy_config
 		;;
