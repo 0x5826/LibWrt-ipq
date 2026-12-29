@@ -8,7 +8,7 @@ start() {
 	[ -n "$nproc" ] && [ "$nproc" -gt 0 ] || nproc=1
 	mask="$(printf '%x' $(((1 << nproc) - 1)))"
 
-	echo "65535" > "/proc/sys/net/core/rps_sock_flow_entries" 2>/dev/null || true
+	echo "0" > "/proc/sys/net/core/rps_sock_flow_entries" 2>/dev/null || true
 
 	for dev in /sys/class/net/wan /sys/class/net/lan* /sys/class/net/eth*; do
 		[ -d "$dev" ] || continue
@@ -16,7 +16,7 @@ start() {
 			[ -w "$i" ] && echo "$mask" > "$i" 2>/dev/null || true
 		done
 		for i in "$dev"/queues/rx-*/rps_flow_cnt; do
-			[ -w "$i" ] && echo "8192" > "$i" 2>/dev/null || true
+			[ -w "$i" ] && echo "0" > "$i" 2>/dev/null || true
 		done
 		for i in "$dev"/queues/tx-*/xps_cpus; do
 			[ -w "$i" ] && echo "$mask" > "$i" 2>/dev/null || true
