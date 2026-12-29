@@ -1,0 +1,20 @@
+#!/bin/sh /etc/rc.common
+
+START=12
+
+start() {
+	local mem_kb buckets
+
+	[ -w /sys/module/nf_conntrack/parameters/hashsize ] || return 0
+
+	mem_kb="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null)"
+	[ -n "$mem_kb" ] || return 0
+
+	if [ "$mem_kb" -ge 300000 ]; then
+		buckets=32768
+	else
+		buckets=16384
+	fi
+
+	echo "$buckets" > /sys/module/nf_conntrack/parameters/hashsize 2>/dev/null
+}

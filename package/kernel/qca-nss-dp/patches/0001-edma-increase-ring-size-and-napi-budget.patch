@@ -1,0 +1,40 @@
+From: Dante <dante@local>
+Subject: [PATCH] qca-nss-dp: increase EDMA v1 ring size to 512 and NAPI budget to 64
+
+--- a/hal/dp_ops/edma_dp/edma_v1/edma_data_plane.h
++++ b/hal/dp_ops/edma_dp/edma_v1/edma_data_plane.h
+@@ -25,7 +25,7 @@
+ #define EDMA_DEVICE_NODE_NAME		"edma"
+ #define EDMA_RX_PREHDR_SIZE		(sizeof(struct edma_rx_preheader))
+ #define EDMA_TX_PREHDR_SIZE		(sizeof(struct edma_tx_preheader))
+-#define EDMA_RING_SIZE			128
++#define EDMA_RING_SIZE			512
+ #define EDMA_START_GMACS		NSS_DP_HAL_START_IFNUM
+ #define EDMA_MAX_GMACS			NSS_DP_HAL_MAX_PORTS
+ #define EDMA_TX_PKT_MIN_SIZE		33	/* IPQ807x EDMA needs a minimum packet size of 33 bytes */
+--- a/hal/soc_ops/ipq60xx/nss_ipq60xx.h
++++ b/hal/soc_ops/ipq60xx/nss_ipq60xx.h
+@@ -38,8 +38,8 @@
+ /*
+  * TX/RX NAPI budget
+  */
+-#define NSS_DP_HAL_RX_NAPI_BUDGET	32
+-#define NSS_DP_HAL_TX_NAPI_BUDGET	32
++#define NSS_DP_HAL_RX_NAPI_BUDGET	64
++#define NSS_DP_HAL_TX_NAPI_BUDGET	64
+ 
+ /**
+  * nss_dp_hal_gmac_stats
+--- a/hal/soc_ops/ipq807x/nss_ipq807x.h
++++ b/hal/soc_ops/ipq807x/nss_ipq807x.h
+@@ -38,8 +38,8 @@
+ /*
+  * TX/RX NAPI budget
+  */
+-#define NSS_DP_HAL_RX_NAPI_BUDGET	32
+-#define NSS_DP_HAL_TX_NAPI_BUDGET	32
++#define NSS_DP_HAL_RX_NAPI_BUDGET	64
++#define NSS_DP_HAL_TX_NAPI_BUDGET	64
+ 
+ /**
+  * nss_dp_hal_gmac_stats

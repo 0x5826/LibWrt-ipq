@@ -1,7 +1,6 @@
 #!/bin/sh /etc/rc.common
 ######################################################################
-# vim: set ft=bash
-# shellcheck disable=2155,3019,3043,3057,3060
+# IRQ SMP affinity tuning for Qualcomm IPQ (EDMA + NSS queues)
 ######################################################################
 
 START=93
@@ -10,77 +9,121 @@ PROG=smp_affinity
 
 log_msg() {
 	local irq_name="$1" affinity="$2" irq="$3"
-	msg="$(printf "Pinning IRQ($irq) %-24s to CPU ${affinity}\n" "$irq_name")"
+	local msg
+	msg="$(printf "Pinning IRQ(%s) %-24s to CPU %s\n" "$irq" "$irq_name" "$affinity")"
 	logger -t "$PROG" "$msg"
 }
 
 ######################################################################
-## Takes a comma, space separated, or range list of CPU numbers and
-## returns a bitmask of CPUs.
+## POSIX-compatible conversion from CPU list/range to hex bitmask.
 ## cpus_to_bitmask "0,1,2,3" -> f
 ## cpus_to_bitmask "0 1 2 3" -> f
 ## cpus_to_bitmask "0-3"     -> f
 ## cpus_to_bitmask "3"       -> 8
-#######################################################################
+######################################################################
 
 cpus_to_bitmask() {
 	local bitmask=0
-	# shellcheck disable=2048
-	for range in ${*//,/ }; do
-		start="${range%-*}"
-		end="${range#*-}"
-		if [ -z "$end" ]; then
-			bitmask="$((bitmask | 1 << start))"
-		else
-			bitmask="$((bitmask | (2 ** (end - start + 1) - 1) << start))"
-		fi
+	local item start end cpu
+	local list
+	list="$(printf '%s' "$*" | tr ',' ' ')"
+
+	for item in $list; do
+		case "$item" in
+			*-*)
+				start="${item%-*}"
+				end="${item#*-}"
+				cpu="$start"
+				while [ "$cpu" -le "$end" ]; do
+					bitmask=$((bitmask | (1 << cpu)))
+					cpu=$((cpu + 1))
+				done
+				;;
+			*)
+				bitmask=$((bitmask | (1 << item)))
+				;;
+		esac
 	done
-	printf '%x' $bitmask
+
+	printf '%x' "$bitmask"
 }
 
 ######################################################################
-## Takes a bitmask of CPUs and returns a space separated list of
-## CPU numbers.
-## bitmask_to_cpus f -> 0 1 2 3
+## Pin all IRQs matching a regex pattern across the given CPU list
+## in round-robin order (no early exit, handles multi-ring/multi-core).
+## 1st arg: IRQ regex pattern in /proc/interrupts
+## 2nd..N args: target CPU IDs for round-robin placement
 ######################################################################
 
-bitmask_to_cpus() {
-	[ "${1:0:2}" != "0x" ] && set -- "0x$1"
-	local bitmask="$(printf '%d' "$1")"
+set_affinity_rr() {
+	local irq_pattern="$1"
+	shift
+	local cpus="$*"
+	local cpu_count=0
+	local idx=0
+	local c irq target_cpu bitmask pos
 
-	local cpus=""
-	for i in $(seq 0 63); do
-		if [ $((bitmask & 1)) -ne 0 ]; then
-			cpus="$cpus $i"
-		fi
-		bitmask=$((bitmask >> 1))
+	for c in $cpus; do
+		cpu_count=$((cpu_count + 1))
 	done
-	echo "${cpus# }"
-}
+	[ "$cpu_count" -gt 0 ] || return 0
 
-######################################################################
-## Sets the affinity of the IRQs with the given name to the given CPU.
-## 1st argument: IRQ name ("reo2host-destination-ring1") (req)
-## 2nd argument: CPU number (req)
-######################################################################
-
-set_affinity() {
-	local irq_name="$1" affinity="$2" bitmask irq
-	awk -v irq_name="$1" '$0 ~ irq_name { print substr($1, 1, length($1)-1); exit }' /proc/interrupts | while read -r irq; do
-		$enable_log && log_msg "$irq_name" "$affinity" "$irq"
-		bitmask=$(cpus_to_bitmask "$affinity") && echo "$bitmask" > "/proc/irq/$irq/smp_affinity"
+	awk -v pat="$irq_pattern" '$0 ~ pat { sub(/:$/, "", $1); print $1 }' /proc/interrupts | while read -r irq; do
+		[ -w "/proc/irq/$irq/smp_affinity" ] || continue
+		pos=$((idx % cpu_count))
+		target_cpu=""
+		c=0
+		for cpu_item in $cpus; do
+			if [ "$c" -eq "$pos" ]; then
+				target_cpu="$cpu_item"
+				break
+			fi
+			c=$((c + 1))
+		done
+		[ -n "$target_cpu" ] || continue
+		bitmask="$(cpus_to_bitmask "$target_cpu")"
+		if echo "$bitmask" > "/proc/irq/$irq/smp_affinity" 2>/dev/null; then
+			$enable_log && log_msg "$irq_pattern" "$target_cpu" "$irq"
+		fi
+		idx=$((idx + 1))
 	done
 }
 
 enable_affinity() {
-	# assign 4 lan/wan
-	set_affinity 'edma_txcmpl' 1
-	set_affinity 'edma_rxfill' 1
-	set_affinity 'edma_rxdesc' 1
-	set_affinity 'edma_misc'   3
+	local nproc
+	nproc="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null)"
+	[ -n "$nproc" ] && [ "$nproc" -gt 0 ] || nproc=1
+
+	if [ "$nproc" -ge 4 ]; then
+		# Spread EDMA RX/TX completion/refill across distinct non-CPU0 cores
+		set_affinity_rr 'edma_rxdesc' 1 2 3
+		set_affinity_rr 'edma_txcmpl' 2 3 1
+		set_affinity_rr 'edma_rxfill' 3 1 2
+		set_affinity_rr 'edma_misc'   3
+
+		# Spread NSS UBI32 host queues and buffer reclaim IRQs across all 4 cores
+		set_affinity_rr 'nss_queue0'          0 2
+		set_affinity_rr 'nss_queue1'          1 3
+		set_affinity_rr 'nss_queue2'          2 0
+		set_affinity_rr 'nss_queue3'          3 1
+		set_affinity_rr 'nss_empty_buf_queue' 2 3
+		set_affinity_rr 'nss_empty_buf_sos'   3 2
+	elif [ "$nproc" -ge 2 ]; then
+		set_affinity_rr 'edma_rxdesc' 1 0
+		set_affinity_rr 'edma_txcmpl' 0 1
+		set_affinity_rr 'edma_rxfill' 1 0
+		set_affinity_rr 'edma_misc'   1
+
+		set_affinity_rr 'nss_queue0'          0 1
+		set_affinity_rr 'nss_queue1'          1 0
+		set_affinity_rr 'nss_queue2'          0 1
+		set_affinity_rr 'nss_queue3'          1 0
+		set_affinity_rr 'nss_empty_buf_queue' 1 0
+		set_affinity_rr 'nss_empty_buf_sos'   1 0
+	fi
 }
 
-boot() {
+start() {
 	local enable
 
 	config_load smp_affinity
@@ -92,4 +135,8 @@ boot() {
 	[ "$enable_log" -eq 1 ] && enable_log=true || enable_log=false
 
 	$enable && enable_affinity
+}
+
+boot() {
+	start
 }

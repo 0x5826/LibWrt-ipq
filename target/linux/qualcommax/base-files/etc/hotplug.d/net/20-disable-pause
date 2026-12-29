@@ -1,0 +1,10 @@
+#!/bin/sh
+
+[ "$ACTION" = "add" ] || exit 0
+[ -x /usr/sbin/ethtool ] || exit 0
+
+case "$INTERFACE" in
+	wan|lan*|eth*)
+		ethtool -A "$INTERFACE" autoneg off rx off tx off >/dev/null 2>&1 || true
+		;;
+esac
